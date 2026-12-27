@@ -1,0 +1,57 @@
+name: Build ChessFloat APK
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - name: Install Android SDK and NDK
+        run: |
+          yes | sdkmanager --licenses
+          sdkmanager "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018"
+      - name: Download Stockfish source
+        run: git clone --depth 1 --branch sf_17.1 https://github.com/official-stockfish/Stockfish.git stockfish-src
+      - name: Build and smoke-test Stockfish ARM64
+        working-directory: stockfish-src/src
+        run: |
+          export ANDROID_NDK_ROOT="$ANDROID_HOME/ndk/27.2.12479018"
+          export PATH="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin:$PATH"
+          make net
+          make -j2 build ARCH=armv8 COMP=ndk
+          make strip ARCH=armv8 COMP=ndk
+          printf "uci\nisready\nquit\n" | ./stockfish > engine-test-arm64.txt
+          grep -q "uciok" engine-test-arm64.txt
+          grep -q "readyok" engine-test-arm64.txt
+          mkdir -p "$GITHUB_WORKSPACE/app/src/main/assets"
+          cp stockfish "$GITHUB_WORKSPACE/app/src/main/assets/stockfish-arm64"
+      - name: Build and smoke-test Stockfish ARMv7
+        working-directory: stockfish-src/src
+        run: |
+          export ANDROID_NDK_ROOT="$ANDROID_HOME/ndk/27.2.12479018"
+          export PATH="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin:$PATH"
+          make clean
+          make net
+          make -j2 build ARCH=armv7-neon COMP=ndk
+          make strip ARCH=armv7-neon COMP=ndk
+          printf "uci\nisready\nquit\n" | ./stockfish > engine-test-armv7.txt
+          grep -q "uciok" engine-test-armv7.txt
+          grep -q "readyok" engine-test-armv7.txt
+          cp stockfish "$GITHUB_WORKSPACE/app/src/main/assets/stockfish-armv7"
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Build debug APK
+        run: gradle --no-daemon assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ChessFloat-debug-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
